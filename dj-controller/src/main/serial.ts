@@ -11,15 +11,33 @@ export type PortInfo = {
   productId?: string
 }
 
+function setupPortListeners(port: SerialPort): void {
+  port.on('data', (chunk: Buffer) => {
+    const line = chunk.toString().trim()
+    if (line.startsWith('EVT:')) {
+      const win = BrowserWindow.getAllWindows()[0]
+      win?.webContents.send('serial:event', line.slice(4))
+    }
+  })
+
+  port.on('close', () => {
+    activePort = null
+    const win = BrowserWindow.getAllWindows()[0]
+    win?.webContents.send('serial:disconnected')
+  })
+}
+
 ipcMain.handle('serial:list', async (): Promise<PortInfo[]> => {
   const ports = await SerialPort.list()
-  return ports.map((p) => ({
-    path: p.path,
-    manufacturer: p.manufacturer,
-    serialNumber: p.serialNumber,
-    vendorId: p.vendorId,
-    productId: p.productId
-  }))
+  return ports
+    .filter((p) => p.vendorId != null) // exclude legacy ttyS* ports — USB devices always have a vendorId
+    .map((p) => ({
+      path: p.path,
+      manufacturer: p.manufacturer,
+      serialNumber: p.serialNumber,
+      vendorId: p.vendorId,
+      productId: p.productId
+    }))
 })
 
 ipcMain.handle('serial:connect', async (_, path: string): Promise<{ ok: boolean; error?: string }> => {
@@ -37,23 +55,33 @@ ipcMain.handle('serial:connect', async (_, path: string): Promise<{ ok: boolean;
         return
       }
 
-      activePort = port
+      // PING handshake — confirm the ESP32 is on the other end
+      let rxBuf = ''
+      let done = false
 
-      port.on('data', (chunk: Buffer) => {
-        const line = chunk.toString().trim()
-        if (line.startsWith('EVT:')) {
-          const win = BrowserWindow.getAllWindows()[0]
-          win?.webContents.send('serial:event', line.slice(4))
+      const onData = (chunk: Buffer) => {
+        rxBuf += chunk.toString()
+        if (rxBuf.includes('EVT:PONG')) {
+          if (done) return
+          done = true
+          clearTimeout(timer)
+          port.removeListener('data', onData)
+          activePort = port
+          setupPortListeners(port)
+          resolve({ ok: true })
         }
-      })
+      }
 
-      port.on('close', () => {
-        activePort = null
-        const win = BrowserWindow.getAllWindows()[0]
-        win?.webContents.send('serial:disconnected')
-      })
+      const timer = setTimeout(() => {
+        if (done) return
+        done = true
+        port.removeListener('data', onData)
+        port.close()
+        resolve({ ok: false, error: 'No response from board — is this the right port?' })
+      }, 2000)
 
-      resolve({ ok: true })
+      port.on('data', onData)
+      port.write('PING\n')
     })
   })
 })
