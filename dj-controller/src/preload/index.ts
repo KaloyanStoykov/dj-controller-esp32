@@ -1,22 +1,33 @@
-import { contextBridge } from 'electron'
+import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 
-// Custom APIs for renderer
-const api = {}
+const serialAPI = {
+  listPorts: () => ipcRenderer.invoke('serial:list'),
+  connect: (path: string) => ipcRenderer.invoke('serial:connect', path),
+  disconnect: () => ipcRenderer.invoke('serial:disconnect'),
+  send: (cmd: string) => ipcRenderer.invoke('serial:send', cmd),
+  onEvent: (cb: (event: string) => void) => {
+    ipcRenderer.on('serial:event', (_, event) => cb(event))
+  },
+  onDisconnected: (cb: () => void) => {
+    ipcRenderer.on('serial:disconnected', () => cb())
+  },
+  removeAllListeners: () => {
+    ipcRenderer.removeAllListeners('serial:event')
+    ipcRenderer.removeAllListeners('serial:disconnected')
+  }
+}
 
-// Use `contextBridge` APIs to expose Electron APIs to
-// renderer only if context isolation is enabled, otherwise
-// just add to the DOM global.
 if (process.contextIsolated) {
   try {
     contextBridge.exposeInMainWorld('electron', electronAPI)
-    contextBridge.exposeInMainWorld('api', api)
+    contextBridge.exposeInMainWorld('serial', serialAPI)
   } catch (error) {
     console.error(error)
   }
 } else {
-  // @ts-ignore (define in dts)
+  // @ts-ignore
   window.electron = electronAPI
-  // @ts-ignore (define in dts)
-  window.api = api
+  // @ts-ignore
+  window.serial = serialAPI
 }
