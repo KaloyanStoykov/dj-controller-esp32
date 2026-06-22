@@ -40,3 +40,16 @@
     flex-direction: column;
   }
 }
+
+@keyframes audio-bar {
+  0%, 100% {
+    height: 6px;
+  }
+  50% {
+    height: 22px;
+  }
+}
+
+.animate-bar {
+  animation: audio-bar 1.2s ease-in-out infinite;
+}

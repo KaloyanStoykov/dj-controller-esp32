@@ -12,11 +12,18 @@ export type PortInfo = {
 }
 
 function setupPortListeners(port: SerialPort): void {
+  let rxBuffer = ''
   port.on('data', (chunk: Buffer) => {
-    const line = chunk.toString().trim()
-    if (line.startsWith('EVT:')) {
-      const win = BrowserWindow.getAllWindows()[0]
-      win?.webContents.send('serial:event', line.slice(4))
+    rxBuffer += chunk.toString()
+    let boundary = rxBuffer.indexOf('\n')
+    while (boundary !== -1) {
+      const line = rxBuffer.slice(0, boundary).trim()
+      rxBuffer = rxBuffer.slice(boundary + 1)
+      if (line.startsWith('EVT:')) {
+        const win = BrowserWindow.getAllWindows()[0]
+        win?.webContents.send('serial:event', line.slice(4))
+      }
+      boundary = rxBuffer.indexOf('\n')
     }
   })
 
@@ -47,7 +54,7 @@ ipcMain.handle('serial:connect', async (_, path: string): Promise<{ ok: boolean;
   }
 
   return new Promise((resolve) => {
-    const port = new SerialPort({ path, baudRate: 115200, autoOpen: false })
+    const port = new SerialPort({ path, baudRate: 115200, autoOpen: false, hupcl: false })
 
     port.open((err) => {
       if (err) {
